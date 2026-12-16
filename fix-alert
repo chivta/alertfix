@@ -4,6 +4,7 @@ set -euo pipefail
 readonly CONFIG=$HOME/.config/alertfix
 readonly CACHE=$HOME/.cache/alertfix
 readonly STATE=$HOME/.local/state/alertfix
+readonly RATE_LIMITED=429
 readonly VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"enum":["trivial","review","unfixed"]},"title":{"type":"string"}},"required":["verdict","title"]}'
 readonly BASE_TOOLS=(
   Read Edit Write Glob Grep
@@ -53,10 +54,20 @@ You are in a fresh worktree of $repo on branch $branch, made from $default. Find
 Answer with a verdict and a title. The verdict is \"trivial\" when the fix is small, mechanical and confined to what broke, and you confirmed it works; \"review\" when a human should look first; \"unfixed\" when you could not fix it or it is not a code problem. The title is the PR title in the repo's commit style, or for \"unfixed\" the reason in one line."
 
 extra_tools=$(field .annotations.autofix_tools)
-result=$(cd "$dir" && claude -p "$prompt" --permission-mode dontAsk \
-  --allowedTools "${BASE_TOOLS[@]}" ${extra_tools:+"$extra_tools"} \
-  --output-format json --json-schema "$VERDICT_SCHEMA" </dev/null)
-echo "$result"
+IFS=: read -ra config_dirs <<<"${ALERTFIX_CLAUDE_CONFIG_DIRS:-}"
+for config_dir in "${config_dirs[@]:-}"; do
+  result=$(cd "$dir" && env ${config_dir:+CLAUDE_CONFIG_DIR="$config_dir"} claude -p "$prompt" --permission-mode dontAsk \
+    --allowedTools "${BASE_TOOLS[@]}" ${extra_tools:+"$extra_tools"} \
+    --output-format json --json-schema "$VERDICT_SCHEMA" </dev/null) || true
+  echo "$result"
+  if [[ $(jq -r '.api_error_status // empty' <<<"$result") != "$RATE_LIMITED" ]]; then
+    break
+  fi
+done
+if [[ $(jq -r .is_error <<<"$result") == true ]]; then
+  echo "$(date -Is) claude failed on $name in $repo"
+  exit 1
+fi
 verdict=$(jq -r .structured_output.verdict <<<"$result")
 title=$(jq -r .structured_output.title <<<"$result")
 
