@@ -1,4 +1,5 @@
 - id: alertfix
+  trigger-rule-mismatch-http-response-code: 401
   execute-command: '{{ getenv "HOME" }}/.local/share/alertfix/alertfix'
   pass-arguments-to-command:
     - source: entire-payload
