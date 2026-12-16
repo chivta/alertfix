@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Entry point for the webhook: fixes the payload's firing alerts one at a time,
+# across every Alertmanager notification, so runs never share a machine's ports.
+set -euo pipefail
+
+readonly STATE=$HOME/.local/state/alertfix
+
+mkdir -p "$STATE"
+exec >>"$STATE/alertfix.log" 2>&1
+exec 9>"$STATE/lock"
+flock 9
+
+mapfile -t alerts < <(jq -c '.alerts[] | select(.status == "firing")' <<<"$1")
+for alert in "${alerts[@]}"; do
+  "$(dirname "$0")/fix-alert" "$alert" || echo "$(date -Is) failed: $(jq -c '.labels' <<<"$alert")"
+done

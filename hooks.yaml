@@ -1,0 +1,11 @@
+- id: alertfix
+  execute-command: '{{ getenv "HOME" }}/.local/share/alertfix/alertfix'
+  pass-arguments-to-command:
+    - source: entire-payload
+  trigger-rule:
+    match:
+      type: value
+      value: 'Bearer {{ getenv "ALERTFIX_TOKEN" }}'
+      parameter:
+        source: header
+        name: Authorization

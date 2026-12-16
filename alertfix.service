@@ -1,0 +1,12 @@
+[Unit]
+Description=Fixes the code behind Alertmanager alerts with Claude Code
+After=network-online.target
+
+[Service]
+EnvironmentFile=%h/.config/alertfix/env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/webhook -template -hooks %h/.local/share/alertfix/hooks.yaml -ip ${ALERTFIX_LISTEN_IP} -port ${ALERTFIX_PORT}
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly CONFIG=$HOME/.config/alertfix
+readonly CACHE=$HOME/.cache/alertfix
+readonly STATE=$HOME/.local/state/alertfix
+readonly CHECKS_START_DELAY=30
+readonly VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"enum":["trivial","review","unfixed"]},"title":{"type":"string"}},"required":["verdict","title"]}'
+readonly BASE_TOOLS=(
+  Read Edit Write Glob Grep
+  "Bash(git status*)" "Bash(git diff*)" "Bash(git log*)" "Bash(git show*)" "Bash(git add *)" "Bash(git commit *)"
+)
+
+alert=$1
+field() { jq -r "$1 // empty" <<<"$alert"; }
+
+repo=$(field .labels.autofix_repo)
+name=$(field .labels.alertname)
+fingerprint=$(field .fingerprint)
+starts=$(field .startsAt)
+done_marker=$STATE/done/$fingerprint-$starts
+
+if [[ -e $done_marker ]]; then
+  exit 0
+fi
+echo "$(date -Is) fixing $name in $repo"
+
+default=$(gh repo view "$repo" --json defaultBranchRef -q .defaultBranchRef.name)
+mirror=$CACHE/repos/$repo.git
+if [[ ! -d $mirror ]]; then
+  gh repo clone "$repo" "$mirror" -- --bare --quiet
+fi
+git -C "$mirror" fetch -q origin "+refs/heads/$default:refs/remotes/origin/$default"
+
+branch=alertfix/$(tr '[:upper:]' '[:lower:]' <<<"$name")-${fingerprint:0:8}
+dir=$CACHE/worktrees/$repo/${branch#alertfix/}
+git -C "$mirror" worktree add -q -b "$branch" "$dir" "origin/$default"
+trap 'git -C "$mirror" worktree remove --force "$dir"; git -C "$mirror" branch -q -D "$branch"' EXIT
+
+if [[ -d $CONFIG/repos/$repo ]]; then
+  cp -a "$CONFIG/repos/$repo/." "$dir/"
+fi
+
+prompt="Alertmanager reports the alert $name, firing since $starts.
+
+$(field .annotations.summary)
+
+$(field .annotations.description)
+
+Labels: $(jq -c .labels <<<"$alert")
+
+You are in a fresh worktree of $repo on branch $branch, made from $default. Find the cause and fix it here, confirm the fix the way the alert describes or with the repo's own checks, and commit it in the repo's commit style. Leave pushing to the script that started you: it opens the PR. Stop whatever you started, such as containers or servers, before you answer.
+
+Answer with a verdict and a title. The verdict is \"trivial\" when the fix is small, mechanical and confined to what broke, and you confirmed it works; \"review\" when a human should look first; \"unfixed\" when you could not fix it or it is not a code problem. The title is the PR title in the repo's commit style, or for \"unfixed\" the reason in one line."
+
+extra_tools=$(field .annotations.autofix_tools)
+result=$(cd "$dir" && claude -p "$prompt" --permission-mode dontAsk \
+  --allowedTools "${BASE_TOOLS[@]}" ${extra_tools:+"$extra_tools"} \
+  --output-format json --json-schema "$VERDICT_SCHEMA" </dev/null)
+echo "$result"
+verdict=$(jq -r .structured_output.verdict <<<"$result")
+title=$(jq -r .structured_output.title <<<"$result")
+
+mkdir -p "$STATE/done"
+if [[ -z $(git -C "$dir" log --oneline "origin/$default..HEAD") ]]; then
+  echo "$(date -Is) no fix for $name in $repo: $verdict, $title"
+  touch "$done_marker"
+  exit 0
+fi
+
+git -C "$dir" push -q origin "$branch"
+url=$(cd "$dir" && gh pr create --repo "$repo" --base "$default" --head "$branch" --title "$title" --body "")
+echo "$(date -Is) opened $url: $verdict"
+touch "$done_marker"
+
+merge_paths=$(field .annotations.autofix_merge_paths)
+if [[ $verdict != trivial || -z $merge_paths ]]; then
+  exit 0
+fi
+changed=$(git -C "$dir" diff --name-only "origin/$default...HEAD")
+if grep -qvE "$merge_paths" <<<"$changed"; then
+  exit 0
+fi
+
+cd "$HOME"
+sleep "$CHECKS_START_DELAY"
+gh pr checks "$url" --watch --fail-fast
+method=$(gh repo view "$repo" --json mergeCommitAllowed,squashMergeAllowed \
+  -q 'if .mergeCommitAllowed then "merge" elif .squashMergeAllowed then "squash" else "rebase" end')
+gh pr merge "$url" "--$method" --delete-branch
+echo "$(date -Is) merged $url"
