@@ -4,7 +4,6 @@ set -euo pipefail
 readonly CONFIG=$HOME/.config/alertfix
 readonly CACHE=$HOME/.cache/alertfix
 readonly STATE=$HOME/.local/state/alertfix
-readonly CHECKS_START_DELAY=30
 readonly VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"enum":["trivial","review","unfixed"]},"title":{"type":"string"}},"required":["verdict","title"]}'
 readonly BASE_TOOLS=(
   Read Edit Write Glob Grep
@@ -68,24 +67,12 @@ if [[ -z $(git -C "$dir" log --oneline "origin/$default..HEAD") ]]; then
   exit 0
 fi
 
+label=""
+if [[ $verdict == trivial ]]; then
+  label=$(field .annotations.autofix_label)
+fi
+
 git -C "$dir" push -q origin "$branch"
-url=$(cd "$dir" && gh pr create --repo "$repo" --base "$default" --head "$branch" --title "$title" --body "")
+url=$(cd "$dir" && gh pr create --repo "$repo" --base "$default" --head "$branch" --title "$title" --body "" ${label:+--label "$label"})
 echo "$(date -Is) opened $url: $verdict"
 touch "$done_marker"
-
-merge_paths=$(field .annotations.autofix_merge_paths)
-if [[ $verdict != trivial || -z $merge_paths ]]; then
-  exit 0
-fi
-changed=$(git -C "$dir" diff --name-only "origin/$default...HEAD")
-if grep -qvE "$merge_paths" <<<"$changed"; then
-  exit 0
-fi
-
-cd "$HOME"
-sleep "$CHECKS_START_DELAY"
-gh pr checks "$url" --watch --fail-fast
-method=$(gh repo view "$repo" --json mergeCommitAllowed,squashMergeAllowed \
-  -q 'if .mergeCommitAllowed then "merge" elif .squashMergeAllowed then "squash" else "rebase" end')
-gh pr merge "$url" "--$method" --delete-branch
-echo "$(date -Is) merged $url"
