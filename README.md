@@ -10,7 +10,7 @@ It runs as your user, so the agent uses your Claude subscription, your `gh` logi
 2. `alertfix` takes a lock, so alerts are fixed one at a time, and runs `fix-alert` for each firing alert.
 3. `fix-alert` skips an alert it already handled (same fingerprint and start time), updates a bare clone of the repo under `~/.cache/alertfix`, and creates a worktree on `alertfix/<alertname>-<fingerprint>` from the default branch. It copies the files in `~/.config/alertfix/repos/<owner>/<repo>/` (a local `.env`, say) into the worktree.
 4. Claude Code gets the alert's summary, description and labels as its task, and answers with a verdict (`trivial`, `review` or `unfixed`) and a PR title.
-5. If the agent committed anything, the branch is pushed and a PR opened. A `trivial` fix whose files all match `autofix_merge_paths` is merged once its checks pass; any other PR is left for you. The worktree is removed either way.
+5. If the agent committed anything, the branch is pushed and a PR opened. A `trivial` fix whose files all match `autofix_merge_paths` is merged once its checks pass; any other PR is left for you. The PR description is the agent's logline on what broke and what the fix changes, plus why alertfix did not merge it. The worktree is removed either way.
 
 Logs go to `~/.local/state/alertfix/alertfix.log`, including the agent's full JSON result.
 

@@ -6,7 +6,7 @@ readonly CACHE=$HOME/.cache/alertfix
 readonly STATE=$HOME/.local/state/alertfix
 readonly RATE_LIMITED=429
 readonly CHECKS_START_DELAY=60
-readonly VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"enum":["trivial","review","unfixed"]},"title":{"type":"string"}},"required":["verdict","title"]}'
+readonly VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"enum":["trivial","review","unfixed"]},"title":{"type":"string"},"logline":{"type":"string"}},"required":["verdict","title","logline"]}'
 readonly BASE_TOOLS=(
   Read Edit Write Glob Grep
   "Bash(git status*)" "Bash(git diff*)" "Bash(git log*)" "Bash(git show*)" "Bash(git add *)" "Bash(git commit *)" "Bash(git rm *)"
@@ -55,7 +55,7 @@ Labels: $(jq -c .labels <<<"$alert")
 
 You are in a fresh worktree of $repo on branch $branch, made from $default. Your shell cannot leave this worktree, so put downloads and other scratch files in $scratch instead of /tmp. Find the cause and fix it here, confirm the fix the way the alert describes or with the repo's own checks, and commit it in the repo's commit style. Leave pushing to the script that started you: it opens the PR. Stop whatever you started, such as containers or servers, before you answer.
 
-Answer with a verdict and a title. The verdict is \"trivial\" when the fix is small, mechanical and confined to what broke, and you confirmed it works; \"review\" when a human should look first; \"unfixed\" when you could not fix it or it is not a code problem. The title is the PR title in the repo's commit style, or for \"unfixed\" the reason in one line."
+Answer with a verdict and a title. The verdict is \"trivial\" when the fix is small, mechanical and confined to what broke, and you confirmed it works; \"review\" when a human should look first; \"unfixed\" when you could not fix it or it is not a code problem. The title is the PR title in the repo's commit style, or for \"unfixed\" the reason in one line. The logline is the PR description: one or two plain sentences on what broke, what the fix changes and, unless the verdict is \"trivial\", why a human should look."
 
 extra_tools=$(field .annotations.autofix_tools)
 IFS=: read -ra config_dirs <<<"${ALERTFIX_CLAUDE_CONFIG_DIRS:-}"
@@ -80,6 +80,7 @@ notify() {
 
 verdict=$(jq -r .structured_output.verdict <<<"$result")
 title=$(jq -r .structured_output.title <<<"$result")
+logline=$(jq -r .structured_output.logline <<<"$result")
 
 mkdir -p "$STATE/done"
 if [[ -z $(git -C "$dir" log --oneline "origin/$default..HEAD") ]]; then
@@ -90,17 +91,27 @@ if [[ -z $(git -C "$dir" log --oneline "origin/$default..HEAD") ]]; then
 fi
 
 git -C "$dir" push -q origin "$branch"
-url=$(cd "$dir" && gh pr create --repo "$repo" --base "$default" --head "$branch" --title "$title" --body "")
+url=$(cd "$dir" && gh pr create --repo "$repo" --base "$default" --head "$branch" --title "$title" --body "$logline")
 echo "$(date -Is) opened $url: $verdict"
 touch "$done_marker"
 
 merge_paths=$(field .annotations.autofix_merge_paths)
 files=$(git -C "$dir" diff --name-only "origin/$default..HEAD")
-if [[ $verdict == trivial && -n $merge_paths ]] && ! grep -qvE "$merge_paths" <<<"$files"; then
+if [[ $verdict != trivial ]]; then
+  held="the agent rated it $verdict, not trivial"
+elif [[ -z $merge_paths ]]; then
+  held="the alert sets no autofix_merge_paths"
+elif outside=$(grep -vE "$merge_paths" <<<"$files"); then
+  held="it changes files outside autofix_merge_paths: $(paste -sd ' ' <<<"$outside")"
+else
   sleep "$CHECKS_START_DELAY"
   if gh pr checks "$url" --watch --fail-fast >/dev/null && gh pr merge "$url" --merge --delete-branch; then
     echo "$(date -Is) merged $url"
     exit 0
   fi
+  held="its checks failed or GitHub refused the merge"
 fi
+gh api -X PATCH "repos/$repo/pulls/${url##*/}" -f body="$logline
+
+Not merged by alertfix: $held." >/dev/null
 notify "alertfix wants your review of $title: $url"
