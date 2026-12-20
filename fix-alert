@@ -5,6 +5,7 @@ readonly CONFIG=$HOME/.config/alertfix
 readonly CACHE=$HOME/.cache/alertfix
 readonly STATE=$HOME/.local/state/alertfix
 readonly RATE_LIMITED=429
+readonly CHECKS_START_DELAY=60
 readonly VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"enum":["trivial","review","unfixed"]},"title":{"type":"string"}},"required":["verdict","title"]}'
 readonly BASE_TOOLS=(
   Read Edit Write Glob Grep
@@ -88,15 +89,18 @@ if [[ -z $(git -C "$dir" log --oneline "origin/$default..HEAD") ]]; then
   exit 0
 fi
 
-label=""
-if [[ $verdict == trivial ]]; then
-  label=$(field .annotations.autofix_label)
-fi
-
 git -C "$dir" push -q origin "$branch"
-url=$(cd "$dir" && gh pr create --repo "$repo" --base "$default" --head "$branch" --title "$title" --body "" ${label:+--label "$label"})
+url=$(cd "$dir" && gh pr create --repo "$repo" --base "$default" --head "$branch" --title "$title" --body "")
 echo "$(date -Is) opened $url: $verdict"
-if [[ $verdict != trivial ]]; then
-  notify "alertfix wants your review of $title: $url"
-fi
 touch "$done_marker"
+
+merge_paths=$(field .annotations.autofix_merge_paths)
+files=$(git -C "$dir" diff --name-only "origin/$default..HEAD")
+if [[ $verdict == trivial && -n $merge_paths ]] && ! grep -qvE "$merge_paths" <<<"$files"; then
+  sleep "$CHECKS_START_DELAY"
+  if gh pr checks "$url" --watch --fail-fast >/dev/null && gh pr merge "$url" --merge --delete-branch; then
+    echo "$(date -Is) merged $url"
+    exit 0
+  fi
+fi
+notify "alertfix wants your review of $title: $url"
