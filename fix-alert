@@ -8,7 +8,9 @@ readonly RATE_LIMITED=429
 readonly VERDICT_SCHEMA='{"type":"object","properties":{"verdict":{"enum":["trivial","review","unfixed"]},"title":{"type":"string"}},"required":["verdict","title"]}'
 readonly BASE_TOOLS=(
   Read Edit Write Glob Grep
-  "Bash(git status*)" "Bash(git diff*)" "Bash(git log*)" "Bash(git show*)" "Bash(git add *)" "Bash(git commit *)"
+  "Bash(git status*)" "Bash(git diff*)" "Bash(git log*)" "Bash(git show*)" "Bash(git add *)" "Bash(git commit *)" "Bash(git rm *)"
+  "Bash(cd *)" "Bash(ls*)" "Bash(cat *)" "Bash(head *)" "Bash(tail *)" "Bash(wc *)" "Bash(sort*)" "Bash(uniq*)"
+  "Bash(grep *)" "Bash(jq *)" "Bash(sed -n *)" "Bash(echo *)" "Bash(mkdir *)"
 )
 
 alert=$1
@@ -35,7 +37,8 @@ git -C "$mirror" fetch -q origin "+refs/heads/$default:refs/remotes/origin/$defa
 branch=alertfix/$(tr '[:upper:]' '[:lower:]' <<<"$name")-${fingerprint:0:8}
 dir=$CACHE/worktrees/$repo/${branch#alertfix/}
 git -C "$mirror" worktree add -q -b "$branch" "$dir" "origin/$default"
-trap 'git -C "$mirror" worktree remove --force "$dir"; git -C "$mirror" branch -q -D "$branch"' EXIT
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"; git -C "$mirror" worktree remove --force "$dir"; git -C "$mirror" branch -q -D "$branch"' EXIT
 
 if [[ -d $CONFIG/repos/$repo ]]; then
   cp -a "$CONFIG/repos/$repo/." "$dir/"
@@ -49,14 +52,14 @@ $(field .annotations.description)
 
 Labels: $(jq -c .labels <<<"$alert")
 
-You are in a fresh worktree of $repo on branch $branch, made from $default. Find the cause and fix it here, confirm the fix the way the alert describes or with the repo's own checks, and commit it in the repo's commit style. Leave pushing to the script that started you: it opens the PR. Stop whatever you started, such as containers or servers, before you answer.
+You are in a fresh worktree of $repo on branch $branch, made from $default. Your shell cannot leave this worktree, so put downloads and other scratch files in $scratch instead of /tmp. Find the cause and fix it here, confirm the fix the way the alert describes or with the repo's own checks, and commit it in the repo's commit style. Leave pushing to the script that started you: it opens the PR. Stop whatever you started, such as containers or servers, before you answer.
 
 Answer with a verdict and a title. The verdict is \"trivial\" when the fix is small, mechanical and confined to what broke, and you confirmed it works; \"review\" when a human should look first; \"unfixed\" when you could not fix it or it is not a code problem. The title is the PR title in the repo's commit style, or for \"unfixed\" the reason in one line."
 
 extra_tools=$(field .annotations.autofix_tools)
 IFS=: read -ra config_dirs <<<"${ALERTFIX_CLAUDE_CONFIG_DIRS:-}"
 for config_dir in "${config_dirs[@]:-}"; do
-  result=$(cd "$dir" && env ${config_dir:+CLAUDE_CONFIG_DIR="$config_dir"} claude -p "$prompt" --permission-mode dontAsk \
+  result=$(cd "$dir" && env ${config_dir:+CLAUDE_CONFIG_DIR="$config_dir"} claude -p "$prompt" --permission-mode dontAsk --add-dir "$scratch" \
     --allowedTools "${BASE_TOOLS[@]}" ${extra_tools:+"$extra_tools"} \
     --output-format json --json-schema "$VERDICT_SCHEMA" </dev/null) || true
   echo "$result"
