@@ -1,6 +1,6 @@
 # alertfix
 
-Turns Alertmanager alerts into pull requests. When an alert fires, a headless [Claude Code](https://docs.claude.com/en/docs/claude-code) session runs on your machine, in a fresh worktree of the repository the alert names, finds the cause and commits a fix. alertfix then pushes the branch and opens a PR. It never merges: when the agent calls the fix trivial, the PR gets the alert's label, and a workflow in the repo can decide to merge it after CI passes. Everything else waits for your review.
+Turns Alertmanager alerts into pull requests. When an alert fires, a headless [Claude Code](https://docs.claude.com/en/docs/claude-code) session runs on your machine, in a fresh worktree of the repository the alert names, finds the cause and commits a fix. alertfix then pushes the branch and opens a PR. It never merges: when the agent calls the fix trivial, the PR gets the alert's label, and a workflow in the repo can decide to merge it after CI passes. Everything else waits for your review, and with `ALERTFIX_NOTIFY_URL` set, alertfix posts a message there for it and for every alert it could not fix.
 
 It runs as your user, so the agent uses your Claude subscription, your `gh` login, your MCP servers, Docker and whatever else your development machine already has.
 

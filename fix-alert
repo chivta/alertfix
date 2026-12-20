@@ -71,12 +71,19 @@ if [[ $(jq -r .is_error <<<"$result") == true ]]; then
   echo "$(date -Is) claude failed on $name in $repo"
   exit 1
 fi
+notify() {
+  if [[ -n ${ALERTFIX_NOTIFY_URL:-} ]]; then
+    curl -sS ${ALERTFIX_NOTIFY_PROXY:+-x "$ALERTFIX_NOTIFY_PROXY"} --json "$(jq -n --arg message "$1" '{$message}')" "$ALERTFIX_NOTIFY_URL" || true
+  fi
+}
+
 verdict=$(jq -r .structured_output.verdict <<<"$result")
 title=$(jq -r .structured_output.title <<<"$result")
 
 mkdir -p "$STATE/done"
 if [[ -z $(git -C "$dir" log --oneline "origin/$default..HEAD") ]]; then
   echo "$(date -Is) no fix for $name in $repo: $verdict, $title"
+  notify "alertfix could not fix $name in $repo: $title"
   touch "$done_marker"
   exit 0
 fi
@@ -89,4 +96,7 @@ fi
 git -C "$dir" push -q origin "$branch"
 url=$(cd "$dir" && gh pr create --repo "$repo" --base "$default" --head "$branch" --title "$title" --body "" ${label:+--label "$label"})
 echo "$(date -Is) opened $url: $verdict"
+if [[ $verdict != trivial ]]; then
+  notify "alertfix wants your review of $title: $url"
+fi
 touch "$done_marker"
