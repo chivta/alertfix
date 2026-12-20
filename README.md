@@ -22,6 +22,7 @@ Logs go to `~/.local/state/alertfix/alertfix.log`, including the agent's full JS
 | `summary` | annotation | no | one line on what broke |
 | `description` | annotation | yes | the task: what failed, where its logs are, how to reproduce and confirm the fix |
 | `autofix_tools` | annotation | no | extra tools the agent may use, comma-separated, in `--allowedTools` syntax, e.g. `Bash(make test),Bash(docker compose *),WebFetch` |
+| `autofix_title_prefix` | annotation | no | put before every PR title with a colon, e.g. `Ingest Fix` makes `Ingest Fix: read the new menu API`; the agent then writes the rest as a plain sentence instead of in the repo's commit style |
 | `autofix_merge_paths` | annotation | no | extended regex every changed file of a trivial fix must match for alertfix to merge it after its checks pass, e.g. `^crawlers/\|\.md$`; without it nothing is merged |
 
 The agent runs with `--permission-mode dontAsk`: it may read and edit files and use `git status`, `diff`, `log`, `show`, `add` and `commit`, plus the alert's `autofix_tools`. Anything else is denied. It never pushes; alertfix does.

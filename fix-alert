@@ -45,6 +45,12 @@ if [[ -d $CONFIG/repos/$repo ]]; then
   cp -a "$CONFIG/repos/$repo/." "$dir/"
 fi
 
+title_prefix=$(field .annotations.autofix_title_prefix)
+title_style="the PR title in the repo's commit style"
+if [[ -n $title_prefix ]]; then
+  title_style="one plain sentence on the fix, with no type prefix, since the PR title puts \"$title_prefix: \" before it"
+fi
+
 prompt="Alertmanager reports the alert $name, firing since $starts.
 
 $(field .annotations.summary)
@@ -55,7 +61,7 @@ Labels: $(jq -c .labels <<<"$alert")
 
 You are in a fresh worktree of $repo on branch $branch, made from $default. Your shell cannot leave this worktree, so put downloads and other scratch files in $scratch instead of /tmp. Find the cause and fix it here, confirm the fix the way the alert describes or with the repo's own checks, and commit it in the repo's commit style. Leave pushing to the script that started you: it opens the PR. Stop whatever you started, such as containers or servers, before you answer.
 
-Answer with a verdict and a title. The verdict is \"trivial\" when the fix is small, mechanical and confined to what broke, and you confirmed it works; \"review\" when a human should look first; \"unfixed\" when you could not fix it or it is not a code problem. The title is the PR title in the repo's commit style, or for \"unfixed\" the reason in one line. The logline is the PR description: one or two plain sentences on what broke, what the fix changes and, unless the verdict is \"trivial\", why a human should look."
+Answer with a verdict and a title. The verdict is \"trivial\" when the fix is small, mechanical and confined to what broke, and you confirmed it works; \"review\" when a human should look first; \"unfixed\" when you could not fix it or it is not a code problem. The title is $title_style, or for \"unfixed\" the reason in one line. The logline is the PR description: one or two plain sentences on what broke, what the fix changes and, unless the verdict is \"trivial\", why a human should look."
 
 extra_tools=$(field .annotations.autofix_tools)
 IFS=: read -ra config_dirs <<<"${ALERTFIX_CLAUDE_CONFIG_DIRS:-}"
@@ -90,6 +96,7 @@ if [[ -z $(git -C "$dir" log --oneline "origin/$default..HEAD") ]]; then
   exit 0
 fi
 
+title=${title_prefix:+$title_prefix: }$title
 git -C "$dir" push -q origin "$branch"
 url=$(cd "$dir" && gh pr create --repo "$repo" --base "$default" --head "$branch" --title "$title" --body "$logline")
 echo "$(date -Is) opened $url: $verdict"
